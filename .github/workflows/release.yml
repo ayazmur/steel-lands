@@ -78,10 +78,16 @@ jobs:
       - name: Prepare Android SDK components
         run: |
           set -euo pipefail
-          sdkmanager_bin="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 2 -name sdkmanager -type f | head -1)"
-          echo "Using sdkmanager: $sdkmanager_bin"
-          yes | "$sdkmanager_bin" --licenses > /dev/null
-          yes | "$sdkmanager_bin" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+          mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+          unzip -q -j /tmp/cmdtools.zip 'cmdline-tools/*' -d "$ANDROID_HOME/cmdline-tools/latest"
+          rm /tmp/cmdtools.zip
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          chmod +x "$sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          yes | "$sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build native client and synchronize Android
         run: npm run build:native && npx cap sync android
