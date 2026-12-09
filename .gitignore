@@ -42,6 +42,11 @@ db/migrations/*.sql
 # Build outputs
 dist/
 build/
+release/
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
 # Test coverage
 coverage/
 .nyc_output/

@@ -1,11 +1,12 @@
-import { useEffect, useState, type FormEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type PointerEvent, type ReactNode } from "react";
 import {
   ArrowLeft, ArrowRight, ChevronUp, Crosshair, Heart, Pause, Play, RotateCcw,
   ScanLine, Shield, Sparkles, Sword, Trophy, Volume2, VolumeX, Wind, Zap, Home as HomeIcon,
 } from "lucide-react";
 import { gameCommand, setTouchControl, startGame, stopGame } from "@/game/boot";
 import { initialHud, type GameCommand, type HudState, type TouchControl } from "@/game/types";
-import { highScore } from "@/game/storage";
+import { highScore, localRuns } from "@/game/storage";
+import { isNativeApp } from "@/game/native";
 import { trpc } from "@/providers/trpc";
 
 function Meter({ value, max, tone, icon }: { value: number; max: number; tone: string; icon: ReactNode }) {
@@ -18,21 +19,28 @@ function Meter({ value, max, tone, icon }: { value: number; max: number; tone: s
   );
 }
 
-function Leaderboard({ compact = false }: { compact?: boolean }) {
-  const runs = trpc.runs.list.useQuery(undefined, { retry: 1, refetchOnWindowFocus: false, refetchOnMount: "always" });
+function Leaderboard({ compact = false, revision = 0 }: { compact?: boolean; revision?: number }) {
+  const runs = trpc.runs.list.useQuery(undefined, {
+    enabled: !isNativeApp,
+    retry: 1,
+    refetchOnWindowFocus: false,
+    refetchOnMount: "always",
+  });
+  const nativeRuns = useMemo(() => isNativeApp ? localRuns.list() : [], [revision]);
+  const data = isNativeApp ? nativeRuns : runs.data;
   return (
     <section className={`leaderboard ${compact ? "leaderboard-compact" : ""}`} aria-label="Лучшие экспедиции">
       <div className="leaderboard-heading">
         <Trophy size={18} aria-hidden="true" />
         <h2>Лучшие экспедиции</h2>
-        <span>ОБЩАЯ ТАБЛИЦА</span>
+        <span>{isNativeApp ? "НА ЭТОМ УСТРОЙСТВЕ" : "ОБЩАЯ ТАБЛИЦА"}</span>
       </div>
-      {runs.isLoading && <p className="board-message">Получаем записи…</p>}
-      {runs.isError && <p className="board-message">Таблица временно недоступна. Результат сохранится локально.</p>}
-      {runs.data && runs.data.length === 0 && <p className="board-message">Здесь появится первый следопыт.</p>}
-      {runs.data && runs.data.length > 0 && (
+      {!isNativeApp && runs.isLoading && <p className="board-message">Получаем записи…</p>}
+      {!isNativeApp && runs.isError && <p className="board-message">Таблица временно недоступна. Результат сохранится локально.</p>}
+      {data && data.length === 0 && <p className="board-message">Здесь появится первый следопыт.</p>}
+      {data && data.length > 0 && (
         <ol className="run-list">
-          {runs.data.map((run, index) => (
+          {data.map((run, index) => (
             <li key={run.id}>
               <span className="run-rank">{String(index + 1).padStart(2, "0")}</span>
               <span className="run-name">{run.hunterName}<small>{run.machines} машин · {Math.floor(run.timeSeconds / 60)}:{String(run.timeSeconds % 60).padStart(2, "0")}</small></span>
@@ -83,6 +91,7 @@ export default function Home() {
   const [name, setName] = useState("Следопыт");
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [localRevision, setLocalRevision] = useState(0);
   const createRun = trpc.runs.create.useMutation();
   const utils = trpc.useUtils();
 
@@ -102,6 +111,15 @@ export default function Home() {
     if (saved || createRun.isPending) return;
     if (name.trim().length < 2) { setSaveError("Введите имя длиной хотя бы 2 символа."); return; }
     setSaveError("");
+    if (isNativeApp) {
+      localRuns.create({
+        hunterName: name.trim(), score: hud.score, timeSeconds: Math.floor(hud.elapsed),
+        machines: hud.kills, victory: hud.phase === "victory",
+      });
+      setSaved(true);
+      setLocalRevision((value) => value + 1);
+      return;
+    }
     try {
       await createRun.mutateAsync({
         name: name.trim(), score: hud.score, timeSeconds: Math.floor(hud.elapsed),
@@ -176,7 +194,7 @@ export default function Home() {
                 <div className="title-controls"><span>A D</span> движение <span>ЛКМ</span> лук <span>Q</span> сканер <span>K</span> копьё</div>
                 <p className="local-best">Ваш локальный рекорд: <strong>{highScore.get().toLocaleString("ru-RU")}</strong></p>
               </section>
-              <Leaderboard />
+              <Leaderboard revision={localRevision} />
             </div>
             <div className="title-footer"><span>3 региона</span><i /><span>4 типа машин</span><i /><span>Тактический фокус</span><i /><span>Сенсорное управление</span></div>
           </div>
@@ -217,8 +235,8 @@ export default function Home() {
               <p>{hud.phase === "victory" ? "Громозверь повержен. Зелёные тропы снова принадлежат людям." : "Машины сохраняют контроль над этой тропой. Измените тактику и попробуйте снова."}</p>
               <div className="run-stats"><div><strong>{hud.score.toLocaleString("ru-RU")}</strong><span>ОЧКОВ</span></div><div><strong>{hud.kills}/{hud.totalMachines}</strong><span>МАШИН</span></div><div><strong>{minutes}:{seconds}</strong><span>ВРЕМЯ</span></div></div>
               <form className="save-run" onSubmit={submitRun}>
-                <label htmlFor="hunter-name">Имя для таблицы рекордов</label>
-                <div><input id="hunter-name" value={name} maxLength={24} onChange={(event) => setName(event.target.value)} disabled={saved} /><button type="submit" disabled={saved || createRun.isPending}>{saved ? "СОХРАНЕНО" : createRun.isPending ? "ОТПРАВКА…" : "ЗАПИСАТЬ"}</button></div>
+                <label htmlFor="hunter-name">{isNativeApp ? "Имя для локальной таблицы" : "Имя для таблицы рекордов"}</label>
+                <div><input id="hunter-name" value={name} maxLength={24} onChange={(event) => setName(event.target.value)} disabled={saved} /><button type="submit" disabled={saved || (!isNativeApp && createRun.isPending)}>{saved ? "СОХРАНЕНО" : !isNativeApp && createRun.isPending ? "ОТПРАВКА…" : "ЗАПИСАТЬ"}</button></div>
                 {saveError && <p className="form-error">{saveError}</p>}
               </form>
               <div className="end-actions"><button className="menu-primary" type="button" onClick={() => gameCommand("restart")}><RotateCcw />Новая экспедиция</button><button type="button" onClick={() => gameCommand("title")}><HomeIcon />Главное меню</button></div>

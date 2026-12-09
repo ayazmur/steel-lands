@@ -1,4 +1,4 @@
-name: Build and publish release
+name: Build EXE, APK and web release
 
 on:
   push:
@@ -12,8 +12,12 @@ concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  RELEASE_VERSION: 1.0.${{ github.run_number }}
+  RELEASE_TAG: v1.0.${{ github.run_number }}
+
 jobs:
-  build-and-release:
+  build-web-android:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -31,10 +35,10 @@ jobs:
       - name: Check TypeScript
         run: npm run check
 
-      - name: Build production bundle
+      - name: Build production web bundle
         run: npm run build
 
-      - name: Smoke test standalone bundle
+      - name: Smoke test standalone web server
         run: |
           set -euo pipefail
           smoke_dir="$RUNNER_TEMP/steel-lands-smoke"
@@ -59,34 +63,113 @@ jobs:
           echo 'Production bundle did not become ready' >&2
           exit 1
 
-      - name: Package release archive
-        id: package
+      - name: Package web archive
         run: |
           set -euo pipefail
-          release_tag="v1.0.${{ github.run_number }}"
-          archive="steel-lands-${release_tag}.tar.gz"
-          tar -czf "$archive" dist package.json .env.example
-          sha256sum "$archive" > "$archive.sha256"
-          {
-            echo "tag=$release_tag"
-            echo "archive=$archive"
-          } >> "$GITHUB_OUTPUT"
+          mkdir -p release-assets
+          tar -czf "release-assets/Steel-Lands-${RELEASE_TAG}-web.tar.gz" dist package.json .env.example
+
+      - name: Set up Java and Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+
+      - name: Build native client and synchronize Android
+        run: npm run build:native && npx cap sync android
+
+      - name: Build installable Android APK
+        run: |
+          set -euo pipefail
+          sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"1.0.1\"/versionName \"${RELEASE_VERSION}\"/" android/app/build.gradle
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "../release-assets/Steel-Lands-${RELEASE_TAG}-android-debug.apk"
+
+      - name: Upload web and APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-android-${{ github.run_number }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build native Windows client
+        run: |
+          npm version $env:RELEASE_VERSION --no-git-tag-version
+          npm run build:native
+
+      - name: Build Windows EXE installer
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Prepare EXE artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Copy-Item -Path "release/desktop/Steel-Lands-Setup-*.exe" -Destination "release-assets/Steel-Lands-${env:RELEASE_TAG}-Setup-x64.exe"
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ github.run_number }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-web-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download web and APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: web-android-${{ github.run_number }}
+          path: release-assets
+
+      - name: Download EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ github.run_number }}
+          path: release-assets
+
+      - name: Create checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum Steel-Lands-* > SHA256SUMS.txt
+          ls -lh
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          tag_name: ${{ steps.package.outputs.tag }}
+          tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
-          name: Стальные Земли ${{ steps.package.outputs.tag }}
+          name: Стальные Земли ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           make_latest: true
           fail_on_unmatched_files: true
           body: |
-            Готовая production-сборка игры «Стальные Земли».
+            «Стальные Земли» — готовые пакеты для Windows, Android и автономного веб-сервера.
 
-            **Запуск:** Node.js 20+, скопируйте `.env.example` в `.env`, заполните значения окружения и выполните `npm start`.
-            Серверные зависимости уже включены в `dist/boot.js`; устанавливать зависимости для запуска архива не требуется.
-          files: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.archive }}.sha256
+            * **Windows:** скачайте `Steel-Lands-${{ env.RELEASE_TAG }}-Setup-x64.exe` и запустите установщик. F11 переключает полноэкранный режим.
+            * **Android:** скачайте `Steel-Lands-${{ env.RELEASE_TAG }}-android-debug.apk`, разрешите установку из выбранного источника и откройте файл. APK подписан отладочным сертификатом и предназначен для прямой установки, не для Google Play.
+            * **Web:** распакуйте архив, скопируйте `.env.example` в `.env`, заполните окружение и выполните `npm start` на Node.js 20+.
+
+            Игровой процесс в EXE и APK полностью автономен. Рекорды в нативных версиях сохраняются локально на устройстве.
+          files: release-assets/*

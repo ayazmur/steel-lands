@@ -6,7 +6,11 @@ import { defineConfig } from "vite"
 import gameBuildOutput from "./scripts/build-output"
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === "native" ? "./" : "/",
+  define: {
+    "import.meta.env.VITE_NATIVE_BUILD": JSON.stringify(mode === "native" ? "1" : ""),
+  },
   plugins: [
     {
       name: "kimi-preview-host",
@@ -34,4 +38,4 @@ export default defineConfig({
     outDir: path.resolve(__dirname, "dist/public"),
     emptyOutDir: true,
   },
-});
+}));

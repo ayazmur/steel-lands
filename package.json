@@ -1,11 +1,18 @@
 {
-  "name": "game-3d-app",
+  "name": "steel-lands",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.1",
+  "description": "Оригинальный автономный 2D action-platformer для Web, Windows и Android",
+  "author": "Ayaz",
   "type": "module",
+  "main": "desktop/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "vite build && esbuild api/boot.ts --platform=node --bundle --format=esm --outdir=dist --banner:js=\"import { createRequire } from 'module';const require = createRequire(import.meta.url);\"",
+    "build:native": "vite build --mode native",
+    "build:desktop": "npm run build:native && electron-builder --win nsis --x64 --publish never",
+    "build:android": "npm run build:native && cap sync android && cd android && ./gradlew assembleDebug",
+    "start:desktop": "electron .",
     "check": "tsc -b",
     "preview": "vite preview",
     "verify": "node scripts/verify-game.mjs",
@@ -16,42 +23,80 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push"
   },
+  "build": {
+    "appId": "com.ayazmur.steellands",
+    "productName": "Стальные Земли",
+    "asar": true,
+    "npmRebuild": false,
+    "directories": {
+      "output": "release/desktop",
+      "buildResources": "public"
+    },
+    "files": [
+      "dist/public/**/*",
+      "desktop/main.cjs",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "public/icon-512.png",
+      "artifactName": "Steel-Lands-Setup-${version}-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Стальные Земли",
+      "runAfterFinish": true
+    }
+  },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.78",
     "@dimforge/rapier3d-compat": "^0.17.3",
-    "lucide-react": "^0.562.0",
-    "phaser": "^3.90.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "react-router": "^7.6.1",
-    "three": "^0.180.0",
+    "@hono/node-server": "^1.14.3",
     "@tanstack/react-query": "^5.90.16",
     "@trpc/client": "^11.8.1",
     "@trpc/react-query": "^11.8.1",
     "@trpc/server": "^11.8.1",
-    "dotenv": "^17.2.3",
-    "hono": "^4.8.3",
-    "@hono/node-server": "^1.14.3",
-    "superjson": "^2.2.6",
-    "zod": "^4.3.5",
     "ai": "6.0.290",
-    "@ai-sdk/openai-compatible": "2.0.78",
+    "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.1",
-    "mysql2": "^3.14.1"
+    "hono": "^4.8.3",
+    "lucide-react": "^0.562.0",
+    "mysql2": "^3.14.1",
+    "phaser": "^3.90.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.2",
+    "react-router": "^7.6.1",
+    "superjson": "^2.2.6",
+    "three": "^0.180.0",
+    "zod": "^4.3.5"
   },
   "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@hono/vite-dev-server": "^0.19.0",
     "@playwright/test": "^1.56.1",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
     "@types/three": "^0.180.0",
     "@vitejs/plugin-react": "^5.1.0",
+    "drizzle-kit": "^0.31.8",
+    "electron": "^39.8.10",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.27.2",
     "playwright": "^1.56.1",
+    "prettier": "^3.7.4",
     "typescript": "^5.9.3",
     "vite": "^7.2.2",
-    "vitest": "^3.2.4",
-    "@hono/vite-dev-server": "^0.19.0",
-    "esbuild": "^0.27.2",
-    "prettier": "^3.7.4",
-    "drizzle-kit": "^0.31.8"
+    "vitest": "^3.2.4"
   }
 }
