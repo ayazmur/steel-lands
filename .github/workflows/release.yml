@@ -69,12 +69,19 @@ jobs:
           mkdir -p release-assets
           tar -czf "release-assets/Steel-Lands-${RELEASE_TAG}-web.tar.gz" dist package.json .env.example
 
-      - name: Set up Java and Android SDK
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+
+      - name: Prepare Android SDK components
+        run: |
+          set -euo pipefail
+          sdkmanager_bin="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 2 -name sdkmanager -type f | head -1)"
+          echo "Using sdkmanager: $sdkmanager_bin"
+          yes | "$sdkmanager_bin" --licenses > /dev/null
+          yes | "$sdkmanager_bin" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build native client and synchronize Android
         run: npm run build:native && npx cap sync android
