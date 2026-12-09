@@ -1,0 +1,92 @@
+name: Build and publish release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check TypeScript
+        run: npm run check
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Smoke test standalone bundle
+        run: |
+          set -euo pipefail
+          smoke_dir="$RUNNER_TEMP/steel-lands-smoke"
+          mkdir -p "$smoke_dir"
+          cp -R dist package.json .env.example "$smoke_dir/"
+          cd "$smoke_dir"
+          APP_ID=release-smoke \
+          APP_SECRET=release-smoke \
+          DATABASE_URL=mysql://user:password@127.0.0.1:3306/unused \
+          NODE_ENV=production \
+          node dist/boot.js > "$RUNNER_TEMP/steel-lands-smoke.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:3000/ | grep -q 'Стальные Земли'; then
+              echo 'Standalone production bundle started successfully'
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/steel-lands-smoke.log"
+          echo 'Production bundle did not become ready' >&2
+          exit 1
+
+      - name: Package release archive
+        id: package
+        run: |
+          set -euo pipefail
+          release_tag="v1.0.${{ github.run_number }}"
+          archive="steel-lands-${release_tag}.tar.gz"
+          tar -czf "$archive" dist package.json .env.example
+          sha256sum "$archive" > "$archive.sha256"
+          {
+            echo "tag=$release_tag"
+            echo "archive=$archive"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.package.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Стальные Земли ${{ steps.package.outputs.tag }}
+          generate_release_notes: true
+          make_latest: true
+          fail_on_unmatched_files: true
+          body: |
+            Готовая production-сборка игры «Стальные Земли».
+
+            **Запуск:** Node.js 20+, скопируйте `.env.example` в `.env`, заполните значения окружения и выполните `npm start`.
+            Серверные зависимости уже включены в `dist/boot.js`; устанавливать зависимости для запуска архива не требуется.
+          files: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.archive }}.sha256
