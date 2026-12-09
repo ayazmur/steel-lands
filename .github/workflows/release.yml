@@ -80,14 +80,21 @@ jobs:
           set -euo pipefail
           mkdir -p "$ANDROID_HOME/cmdline-tools"
           curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          rm -rf "$ANDROID_HOME/cmdline-tools/latest"
-          mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
-          unzip -q -j /tmp/cmdtools.zip 'cmdline-tools/*' -d "$ANDROID_HOME/cmdline-tools/latest"
-          rm /tmp/cmdtools.zip
+          rm -rf "$ANDROID_HOME/cmdline-tools/latest" /tmp/cmdtools-extract
+          mkdir -p /tmp/cmdtools-extract
+          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
+          mv /tmp/cmdtools-extract/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          rm -rf /tmp/cmdtools.zip /tmp/cmdtools-extract
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           chmod +x "$sdkmanager"
+          set +o pipefail
           yes | "$sdkmanager" --licenses > /dev/null
           yes | "$sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -o pipefail
+          test -x "$sdkmanager"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+          echo "Android SDK ready"
 
       - name: Build native client and synchronize Android
         run: npm run build:native && npx cap sync android
